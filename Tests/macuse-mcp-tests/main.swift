@@ -4,14 +4,14 @@
 // Line Tools ship neither framework, and this project must build with
 // CLT alone. Run with:
 //
-//   swift run comuse-mcp-tests
+//   swift run macuse-mcp-tests
 //
 // Exits 0 when every check passes, 1 otherwise.
 
 import CoreGraphics
 import Foundation
 
-import ComuseCore
+import MacuseCore
 
 var failures = 0
 

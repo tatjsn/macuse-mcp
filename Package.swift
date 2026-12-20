@@ -5,7 +5,7 @@ import PackageDescription
 // Depends only on the official Swift MCP SDK over stdio; everything else
 // is CoreGraphics from the OS. Command Line Tools suffice (no full Xcode).
 let package = Package(
-    name: "comuse-mcp",
+    name: "macuse-mcp",
     platforms: [
         .macOS("15.0")
     ],
@@ -16,20 +16,20 @@ let package = Package(
     targets: [
         // Event construction + validation, separated from the executable so it is testable.
         .target(
-            name: "ComuseCore",
-            path: "Sources/ComuseCore"),
+            name: "MacuseCore",
+            path: "Sources/MacuseCore"),
         .executableTarget(
-            name: "comuse-mcp",
+            name: "macuse-mcp",
             dependencies: [
-                "ComuseCore",
+                "MacuseCore",
                 .product(name: "MCP", package: "swift-sdk"),
             ],
-            path: "Sources/comuse-mcp"),
-        // Automated tests: a plain executable (see Tests/comuse-mcp-tests),
+            path: "Sources/macuse-mcp"),
+        // Automated tests: a plain executable (see Tests/macuse-mcp-tests),
         // because Command Line Tools ship no XCTest/Testing framework.
         .executableTarget(
-            name: "comuse-mcp-tests",
-            dependencies: ["ComuseCore"],
-            path: "Tests/comuse-mcp-tests"),
+            name: "macuse-mcp-tests",
+            dependencies: ["MacuseCore"],
+            path: "Tests/macuse-mcp-tests"),
     ]
 )

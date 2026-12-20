@@ -1,4 +1,4 @@
-# comuse-mcp
+# macuse-mcp
 
 A minimal, native macOS MCP server for mouse and keyboard control.
 Single static-ish executable, MCP over stdio, built with Swift Package
@@ -42,7 +42,7 @@ e.g. `cmd+shift+3`, `alt+tab`.
 
 ```sh
 swift build -c release
-.build/release/comuse-mcp            # the executable
+.build/release/macuse-mcp            # the executable
 ```
 
 Universal binary (x86_64 + arm64). `--arch` needs full Xcode (it drives
@@ -51,18 +51,18 @@ and combine — the result is identical:
 
 ```sh
 swift build -c release                                  # native arch
-mv .build/release/comuse-mcp /tmp/comuse-mcp-x86_64
+mv .build/release/macuse-mcp /tmp/macuse-mcp-x86_64
 swift build -c release --triple arm64-apple-macosx      # cross-arch
-lipo -create /tmp/comuse-mcp-x86_64 .build/release/comuse-mcp \
-  -output /tmp/comuse-mcp-universal
-lipo -info /tmp/comuse-mcp-universal    # x86_64 arm64
+lipo -create /tmp/macuse-mcp-x86_64 .build/release/macuse-mcp \
+  -output /tmp/macuse-mcp-universal
+lipo -info /tmp/macuse-mcp-universal    # x86_64 arm64
 ```
 
 Run the automated tests (argument validation, key parsing, event
 construction, Unicode chunking):
 
 ```sh
-swift run comuse-mcp-tests
+swift run macuse-mcp-tests
 ```
 
 The tests are a plain executable rather than an XCTest/Testing target,
@@ -75,8 +75,8 @@ Generic stdio configuration:
 ```json
 {
   "mcpServers": {
-    "comuse-mcp": {
-      "command": "/absolute/path/to/comuse-mcp"
+    "macuse-mcp": {
+      "command": "/absolute/path/to/macuse-mcp"
     }
   }
 }
@@ -85,7 +85,7 @@ Generic stdio configuration:
 OpenCode:
 
 ```sh
-opencode mcp add comuse-mcp --global -- /absolute/path/to/comuse-mcp
+opencode mcp add macuse-mcp --global -- /absolute/path/to/macuse-mcp
 ```
 
 Claude Desktop / Cursor: add the JSON snippet above to the client's MCP
@@ -95,7 +95,7 @@ settings, then restart the client.
 
 Synthesizing mouse/keyboard events and warping the cursor require the
 process to be **trusted** under macOS's Accessibility (TCC) policy. This is a
-hard requirement of macOS; comuse-mcp does not and cannot bypass it.
+hard requirement of macOS; macuse-mcp does not and cannot bypass it.
 
 **Who gets the permission — the important part.** macOS attributes the
 trust check to the *responsible process*: the app that launched the server.
@@ -118,13 +118,13 @@ executable built and ad-hoc signed by SwiftPM is identified by its
 code-directory hash and path, so **moving or rebuilding the binary
 invalidates a grant made directly to it**. In practice you avoid this by
 granting to the launching app (its signed identity is stable). If you
-rebuild often and launch comuse-mcp directly, give the binary a stable
+rebuild often and launch macuse-mcp directly, give the binary a stable
 identity by signing it with a self-signed code-signing certificate from
 your login keychain:
 
 ```sh
 codesign --force --sign "your-codesign-cert-name" \
-  --identifier "com.comuse.mcp" .build/release/comuse-mcp
+  --identifier "com.macuse.mcp" .build/release/macuse-mcp
 ```
 
 A grant made to that certificate+identifier then survives rebuilds
@@ -186,7 +186,7 @@ A grant made to that certificate+identifier then survives rebuilds
 
 ```
 Package.swift                    SwiftPM manifest (SDK pinned: 1.0.0 line)
-Sources/ComuseCore/              Key map, validation, CGEvent construction/posting
-Sources/comuse-mcp/main.swift    MCP server + the seven tools
-Tests/comuse-mcp-tests/          Automated tests (plain executable)
+Sources/MacuseCore/              Key map, validation, CGEvent construction/posting
+Sources/macuse-mcp/main.swift    MCP server + the seven tools
+Tests/macuse-mcp-tests/          Automated tests (plain executable)
 ```

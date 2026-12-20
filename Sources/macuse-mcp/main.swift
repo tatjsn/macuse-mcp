@@ -1,4 +1,4 @@
-// comuse-mcp: a minimal native macOS mouse/keyboard MCP server.
+// macuse-mcp: a minimal native macOS mouse/keyboard MCP server.
 //
 // Speaks MCP over stdio. stdout carries only protocol traffic; diagnostics
 // go to stderr. Input is synthesized with CoreGraphics events, which
@@ -8,12 +8,12 @@ import CoreGraphics
 import Foundation
 import MCP
 
-import ComuseCore
+import MacuseCore
 
 let serverVersion = "1.0.0"
 
 func log(_ message: String) {
-    FileHandle.standardError.write(Data(("comuse-mcp: \(message)\n").utf8))
+    FileHandle.standardError.write(Data(("macuse-mcp: \(message)\n").utf8))
 }
 
 // Standard process signals: exit cleanly. A stdio server has no persistent
@@ -22,7 +22,7 @@ signal(SIGINT) { _ in exit(0) }
 signal(SIGTERM) { _ in exit(0) }
 signal(SIGHUP) { _ in exit(0) }
 
-let server = Server(name: "comuse-mcp", version: serverVersion)
+let server = Server(name: "macuse-mcp", version: serverVersion)
 
 // MARK: - Helpers
 
@@ -33,7 +33,7 @@ func permissionResult() -> CallTool.Result {
     return .error(
         "macOS Accessibility permission is required to synthesize input events. "
             + "Grant it in System Settings > Privacy & Security > Accessibility to the app "
-            + "that launched comuse-mcp (your MCP client, or the terminal it runs in), "
+            + "that launched macuse-mcp (your MCP client, or the terminal it runs in), "
             + "then retry.")
 }
 
