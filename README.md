@@ -130,15 +130,52 @@ codesign --force --sign "your-codesign-cert-name" \
 A grant made to that certificate+identifier then survives rebuilds
 (re-sign after each build).
 
-## Behavior notes
+## Scrolling guide
+
+- **Sign**: `delta_y < 0` scrolls **down** (content moves up, you move
+  toward the bottom of the page); `delta_y > 0` scrolls **up**.
+  Verified empirically on macOS 26 with natural scrolling enabled: the
+  user's *natural scrolling* preference does **not** invert synthesized
+  wheel events — negative is always down.
+- **One screenful** ≈ the display height minus window chrome; on a
+  900 pt display, `delta_y: -800` is a good one-screen figure.
+  `mouse_position` reports valid coordinate ranges, and mouse_scroll's
+  tool result includes the screen bounds.
+- **Magnitude**: a single large delta arrives as one jump. Callers that
+  want smooth scrolling should issue several smaller deltas in sequence
+  (e.g. 40 × `-15`), which apps animate like a real wheel.
+- **Targeting**: scrolling affects the window **under the cursor**, not
+  the frontmost app — move the cursor over the intended content first.
+- **Sites that hijack wheel events** (Twitter/X, some SPAs with custom
+  scroll containers) may swallow single large deltas; prefer smaller
+  repeated deltas there.
+- `delta_x` (horizontal) uses the same convention, positive scrolling
+  right. Horizontal behavior is less battle-tested than vertical.
+
+## Known issue (open)
+
+`mouse_scroll` events posted by the server did not visibly scroll in
+live tests on one machine (macOS 26.7.3, Intel), while *identically
+constructed* events from a standalone probe binary worked (both
+1-wheel and 2-wheel variants, verified by A/B: 6/6 jumps, `-400` each,
+pixel units, `combinedSessionState` source, posted to `cghidEventTap`).
+Clicks, key presses, Unicode typing and cursor warping from the same
+server all work. Suspects not yet ruled out: the exact binary in use by
+the MCP client at test time, environmental differences in how the
+server process's events are attributed, or an interaction between the
+event source state and the client that launches the server. Data
+gathered so live is in the project git history; start from
+`makeScrollEvent` in `Sources/ComuseCore/Events.swift`.
+
+
 
 - **stdout is protocol-only.** All diagnostics go to stderr; typed text and
   key names are never logged.
 - **Graceful shutdown.** The server exits when stdin closes, and handles
   `SIGINT`/`SIGTERM`/`SIGHUP` with a clean exit.
-- **Scroll direction.** `delta_y > 0` scrolls up, `delta_x > 0` scrolls
-  right, in pixel units. Apps honoring the user's "natural scrolling"
-  setting may invert the visible direction of the content.
+- **Scroll direction.** `delta_y > 0` scrolls up, `delta_y < 0` scrolls
+  down; the user's "natural scrolling" preference does not apply to
+  synthesized wheel events. See the Scrolling guide above.
 - **Unicode typing** is delivered as Unicode keyboard events in chunks of
   20 UTF-16 code units (never splitting a surrogate pair). Newlines in
   typed text are delivered as-is; a few apps ignore them — send
