@@ -45,10 +45,17 @@ swift build -c release
 .build/release/comuse-mcp            # the executable
 ```
 
-Universal binary (x86_64 + arm64):
+Universal binary (x86_64 + arm64). `--arch` needs full Xcode (it drives
+xcbuild); with Command Line Tools only, build each arch with `--triple`
+and combine — the result is identical:
 
 ```sh
-swift build -c release --arch x86_64 --arch arm64
+swift build -c release                                  # native arch
+mv .build/release/comuse-mcp /tmp/comuse-mcp-x86_64
+swift build -c release --triple arm64-apple-macosx      # cross-arch
+lipo -create /tmp/comuse-mcp-x86_64 .build/release/comuse-mcp \
+  -output /tmp/comuse-mcp-universal
+lipo -info /tmp/comuse-mcp-universal    # x86_64 arm64
 ```
 
 Run the automated tests (argument validation, key parsing, event

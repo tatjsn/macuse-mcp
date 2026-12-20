@@ -15,7 +15,7 @@ import ComuseCore
 
 var failures = 0
 
-func check(_ condition: Bool, _ label: String) {
+@MainActor func check(_ condition: Bool, _ label: String) {
     if condition {
         print("ok   \(label)")
     } else {
