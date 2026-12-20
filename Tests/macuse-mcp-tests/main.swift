@@ -1,4 +1,5 @@
-// Automated tests for argument validation and event construction.
+// Automated tests for argument validation, event construction, and window
+// discovery (parsing, matching, merging; see the sections below).
 //
 // Deliberately a plain executable, not an XCTest/Testing target: Command
 // Line Tools ship neither framework, and this project must build with
@@ -167,6 +168,167 @@ do {
     check(down?.type == .keyDown, "unicode event down")
     let up = Events.makeUnicodeEvent(Array("こんにちは".utf16), down: false)
     check(up?.type == .keyUp, "unicode event up")
+}
+
+// MARK: - Windows: parsing CGWindowList dictionaries
+
+do {
+    let dict: [String: Any] = [
+        kCGWindowOwnerName as String: "Safari",
+        kCGWindowOwnerPID as String: 1234,
+        kCGWindowNumber as String: 42,
+        kCGWindowName as String: "Example — Document",
+        kCGWindowLayer as String: 0,
+        kCGWindowIsOnscreen as String: true,
+        // Same key/value shape CGRectMakeDictionaryRepresentation produces.
+        kCGWindowBounds as String: ["X": 12, "Y": 34, "Width": 560, "Height": 320],
+    ]
+    let window = Windows.parse(dict)
+    check(window?.appName == "Safari", "parse app name")
+    check(window?.pid == 1234, "parse pid")
+    check(window?.windowId == 42, "parse window id")
+    check(window?.title == "Example — Document", "parse title")
+    check(window?.x == 12 && window?.y == 34, "parse position")
+    check(window?.width == 560 && window?.height == 320, "parse size")
+    check(window?.isMinimized == false, "onscreen window is not minimized")
+    check(window?.bundleId == nil, "bundle id comes from NSWorkspace, not CG")
+
+    check(Windows.parse([String: Any]()) == nil, "dictionary without owner/pid rejected")
+
+    var offscreen = dict
+    offscreen[kCGWindowIsOnscreen as String] = false
+    check(
+        Windows.parse(offscreen)?.isMinimized == nil,
+        "offscreen is not the same as minimized before AX says so")
+    offscreen.removeValue(forKey: kCGWindowIsOnscreen as String)
+    check(
+        Windows.parse(offscreen)?.isMinimized == nil,
+        "missing onscreen flag means unknown minimized state")
+}
+
+// MARK: - Windows: name matching
+
+do {
+    check(Windows.match("Safari", for: "safari") == .exact, "exact match is case-insensitive")
+    check(Windows.match("Google Chrome", for: "chrome") == .partial, "substring match is partial")
+    check(Windows.match("Safari", for: "Chrome") == .none, "mismatch")
+    check(Windows.match(nil, for: "anything") == .none, "nil name never matches")
+
+    let sameApp = [
+        Windows.WindowInfo(appName: "Notes", pid: 1, title: "Shopping List"),
+        Windows.WindowInfo(appName: "notes", pid: 2, title: "Ideas"),
+        Windows.WindowInfo(appName: "Unread News", pid: 3, title: "Daily"),
+    ]
+    let byApp = Windows.filtered(byAppName: "NOTES", in: sameApp)
+    check(byApp.count == 2, "app filter is case-insensitive")
+    check(
+        Set(byApp.map(\.pid)) == [1, 2],
+        "multiple windows of one application are all kept")
+
+    let mixed = [
+        Windows.WindowInfo(appName: "Chrome", pid: 1),
+        Windows.WindowInfo(appName: "Google Chrome", pid: 2),
+    ]
+    check(
+        Windows.filtered(byAppName: "chrome", in: mixed).map(\.pid) == [1],
+        "exact app match preferred over partial")
+    check(
+        Windows.filtered(byAppName: "chrome helper", in: mixed).isEmpty,
+        "query must appear inside the name")
+}
+
+// MARK: - Windows: title matching
+
+do {
+    let safari = [
+        Windows.WindowInfo(appName: "Safari", pid: 1, title: "Apple"),
+        Windows.WindowInfo(appName: "Safari", pid: 1, title: "MCP Documentation"),
+        Windows.WindowInfo(appName: "Safari", pid: 1, title: nil),
+    ]
+    check(
+        Windows.find(appName: "safari", windowName: nil, in: safari).count == 3,
+        "no title filter keeps every window, untitled included")
+    check(
+        Windows.find(appName: "SAFARI", windowName: "apple", in: safari).first?.title == "Apple",
+        "title match is case-insensitive")
+    check(
+        Windows.find(appName: "safari", windowName: "documentation", in: safari)
+            .first?.title == "MCP Documentation",
+        "title partial match")
+    check(
+        Windows.find(appName: "safari", windowName: "nomatch", in: safari).isEmpty,
+        "unknown title matches nothing")
+    check(
+        Windows.find(appName: "Finder", windowName: nil, in: safari).isEmpty,
+        "unknown app matches nothing")
+    check(
+        Windows.find(
+            appName: "safari", windowName: "apple",
+            in: safari.filter { $0.title == nil }).isEmpty,
+        "missing title never matches")
+
+    let titled = [
+        Windows.WindowInfo(appName: "A", pid: 1, title: "Pineapple"),
+        Windows.WindowInfo(appName: "A", pid: 2, title: "Apple"),
+    ]
+    check(
+        Windows.find(appName: "a", windowName: "apple", in: titled).map(\.pid) == [2],
+        "exact title preferred over partial")
+}
+
+// MARK: - Windows: AX merge and CG→AX matching
+
+do {
+    // CG and AX share the global top-left coordinate system, so geometry is
+    // passed through unchanged — the merge only fills missing fields.
+    let cg = Windows.WindowInfo(appName: "Terminal", pid: 7, x: 10, y: 20, width: 300, height: 200)
+    let ax = Windows.AXWindow(
+        title: "zsh", minimized: true,
+        bounds: CGRect(x: 10, y: 20, width: 300, height: 200))
+
+    let filled = Windows.merged(cg: cg, ax: ax)
+    check(filled.title == "zsh", "AX fills a missing title")
+    check(filled.isMinimized == true, "AX fills the minimized state")
+    check(filled.x == 10 && filled.width == 300, "AX never changes CG geometry")
+
+    check(Windows.merged(cg: cg, ax: nil) == cg, "no AX data leaves the window untouched")
+
+    let unavailable = Windows.merged(
+        cg: Windows.WindowInfo(appName: "T", pid: 8),
+        ax: Windows.AXWindow(title: nil, minimized: nil, bounds: nil))
+    check(
+        unavailable.title == nil && unavailable.isMinimized == nil,
+        "inaccessible AX attributes stay nil, not zero or false")
+
+    let candidates = [
+        Windows.AXWindow(
+            title: "Other", minimized: false,
+            bounds: CGRect(x: 500, y: 500, width: 100, height: 100)),
+        Windows.AXWindow(
+            title: "zsh", minimized: true,
+            bounds: CGRect(x: 10, y: 20, width: 300, height: 200)),
+    ]
+    check(
+        Windows.axWindow(matching: cg, in: candidates) == candidates[1],
+        "AX window matched by bounds")
+    check(
+        Windows.axWindow(matching: Windows.WindowInfo(appName: "T", pid: 7, title: "zsh"), in: candidates)
+            == candidates[1],
+        "AX window matched by title when bounds differ")
+    check(
+        Windows.axWindow(matching: Windows.WindowInfo(appName: "T", pid: 9), in: candidates) == nil,
+        "no AX match without bounds or title to go on")
+}
+
+// MARK: - Windows: live enumeration (no assumptions about which apps run)
+
+do {
+    let visible = await Windows.list()
+    check(visible.allSatisfy { $0.isMinimized == false }, "visible windows are not minimized")
+    check(visible.allSatisfy { $0.pid > 0 }, "windows carry a pid")
+
+    let unknown = await Windows.list(appName: "no-such-app-1234")
+    check(unknown.isEmpty, "filter for a non-running app yields nothing")
 }
 
 // MARK: - Result

@@ -1,6 +1,7 @@
 # macuse-mcp
 
-A minimal, native macOS MCP server for mouse and keyboard control.
+A minimal, native macOS MCP server for mouse and keyboard control and
+window discovery.
 Single static-ish executable, MCP over stdio, built with Swift Package
 Manager and Apple's [official Swift MCP SDK](https://github.com/modelcontextprotocol/swift-sdk)
 (pinned to the 1.0.0 release line). Input events are synthesized with
@@ -18,6 +19,8 @@ daemon, no GUI, no network listener.
 | `mouse_scroll` | `delta_x`, `delta_y` (int) | Pixel-unit scroll; positive `delta_y` scrolls up |
 | `keyboard_press` | `key` (string) | Presses a key or hotkey, e.g. `return`, `ctrl+c` |
 | `keyboard_type` | `text` (string) | Types Unicode text (Japanese etc. works), max 10,000 UTF-16 units |
+| `window_list` | optional `app_name`, `include_minimized` | Lists open windows: id, app, bundle id, pid, title, position, size, minimized |
+| `window_get` | `app_name` (required), optional `window_name` | Finds windows of one app, with position and size |
 
 Coordinates are **global display coordinates**: the origin is the top-left
 corner of the main display and y increases downward — the same space
@@ -31,6 +34,99 @@ validated against the union of all display bounds.
 `capslock`, `help`. Modifiers combine with `+`:
 `shift`, `ctrl`, `alt`/`option`, `cmd`/`command`, `fn` —
 e.g. `cmd+shift+3`, `alt+tab`.
+
+## Window discovery
+
+`window_list` and `window_get` are read-only: they report what is on screen
+and move nothing, click nothing, activate nothing. Coordinates use the same
+global display space as the mouse tools — origin at the top-left of the main
+display, y increasing downward. CoreGraphics window bounds and Accessibility
+positions already use that convention, so no conversion happens.
+
+### Who provides what
+
+| Field | Source |
+| --- | --- |
+| `window_id`, `app_name`, `pid`, `x`, `y`, `width`, `height` | CoreGraphics (`CGWindowListCopyWindowInfo`) |
+| `bundle_id` | `NSWorkspace.shared.runningApplications` |
+| `title` | CoreGraphics (`kCGWindowName`), or the Accessibility API (`kAXTitleAttribute`) when Screen Recording is not granted |
+| `is_minimized` | `false` for on-screen windows; otherwise the Accessibility API (`kAXMinimizedAttribute`) |
+
+CoreGraphics is the primary enumerator: only layer-0 windows (normal
+application windows) are returned, so menu bar items, Dock tiles, desktop
+icons and other window-server layers never appear. The Accessibility API
+(`AXUIElementCreateApplication`, `kAXWindowsAttribute`) supplements it per
+application to read titles and the minimized state of off-screen windows.
+
+### `window_list`
+
+Arguments:
+
+- `app_name` (string, optional): filter by application name, case-insensitive.
+- `include_minimized` (boolean, optional, default `false`): also report
+  off-screen windows (minimized, or on another Space).
+
+Returns a JSON array of window objects. A field the OS could not provide is
+`null` — never a fabricated zero or `false`:
+
+```json
+{
+  "window_id": 42,
+  "app_name": "Safari",
+  "bundle_id": "com.apple.Safari",
+  "pid": 1234,
+  "title": "Example",
+  "x": 12, "y": 34,
+  "width": 560, "height": 320,
+  "is_minimized": false
+}
+```
+
+Example calls:
+
+```json
+{"name": "window_list", "arguments": {}}
+{"name": "window_list", "arguments": {"app_name": "safari"}}
+{"name": "window_list", "arguments": {"app_name": "safari", "include_minimized": true}}
+```
+
+### `window_get`
+
+Arguments:
+
+- `app_name` (string, required): application name, case-insensitive; exact
+  matches are preferred over partial ones.
+- `window_name` (string, optional): window title, case-insensitive; exact
+  matches preferred.
+
+Returns the same window objects as `window_list`. All matching windows are
+returned; if none match, the tool returns an MCP error listing the
+applications that currently have windows. Off-screen windows are considered,
+so minimized windows are findable.
+
+Example calls:
+
+```json
+{"name": "window_get", "arguments": {"app_name": "Safari"}}
+{"name": "window_get", "arguments": {"app_name": "safari", "window_name": "apple"}}
+```
+
+### Permissions and limitations
+
+- **Listing windows needs no permission.** `CGWindowListCopyWindowInfo`
+  enumerates visible windows for any process, and the window tools never
+  trigger a permission prompt for passive reads.
+- **Window titles** are only delivered by CoreGraphics with *Screen
+  Recording* permission (a macOS policy, not ours). macuse-mcp falls back to
+  the Accessibility API for titles — that needs the Accessibility permission
+  described above.
+- **Minimized state** of off-screen windows comes from the Accessibility
+  API. Without that permission the field is simply `null`; accessibility
+  reads to unresponsive applications time out after 2 seconds.
+- An off-screen window is not necessarily minimized — it may belong to a
+  hidden app or live on another Space. When Accessibility cannot correlate
+  it, `is_minimized` stays `null`.
+- Discovery only: no activation, moving, resizing, or clicking.
 
 ## Requirements
 
@@ -59,7 +155,7 @@ lipo -info /tmp/macuse-mcp-universal    # x86_64 arm64
 ```
 
 Run the automated tests (argument validation, key parsing, event
-construction, Unicode chunking):
+construction, Unicode chunking, window parsing and matching):
 
 ```sh
 swift run macuse-mcp-tests
@@ -130,30 +226,14 @@ codesign --force --sign "your-codesign-cert-name" \
 A grant made to that certificate+identifier then survives rebuilds
 (re-sign after each build).
 
-## Scrolling guide
+## Agent guidance
 
-- **Target first**: scrolling affects the window **under the cursor**, not
-  the frontmost app. `mouse_move` the cursor over the intended content
-  before scrolling. If a scroll "does nothing", the almost-always cause is
-  that the cursor was parked over the wrong window (e.g. a terminal that
-  sits in the middle of the screen). A screen quadrant away from
-  overlapping windows — e.g. `(width/4, height/4)` — is a safe default.
-- **Sign**: `delta_y < 0` scrolls **down** (content moves up, you move
-  toward the bottom of the page); `delta_y > 0` scrolls **up**. The
-  user's *natural scrolling* preference does **not** invert synthesized
-  wheel events — negative is always down.
-- **One screenful** ≈ the display height minus window chrome; on a
-  900 pt display, `delta_y: -800` is a good one-screen figure.
-  `mouse_move`'s tool result includes the screen bounds, so a caller can
-  compute positions and magnitudes from it.
-- **Magnitude**: a single large delta arrives as one jump. Callers that
-  want smooth scrolling should issue several smaller deltas in sequence
-  (e.g. 40 × `-15`), which apps animate like a real wheel.
-- **Sites that hijack wheel events** (Twitter/X, some SPAs with custom
-  scroll containers) may swallow single large deltas; prefer smaller
-  repeated deltas there.
-- `delta_x` (horizontal) uses the same convention, positive scrolling
-  right. Horizontal behavior is less battle-tested than vertical.
+Behavioral rules for AI agents — focusing windows with the mouse, scroll
+signs and magnitudes, typing quirks, verification, anti-patterns — live
+in [docs/AGENT-GUIDE.md](docs/AGENT-GUIDE.md) as the single source of
+truth. Agents can also fetch it directly:
+`https://raw.githubusercontent.com/tatjsn/macuse-mcp/main/docs/AGENT-GUIDE.md`.
+Edit agent-facing rules there, not here.
 
 ## Operational notes
 
@@ -161,22 +241,15 @@ A grant made to that certificate+identifier then survives rebuilds
   key names are never logged.
 - **Graceful shutdown.** The server exits when stdin closes, and handles
   `SIGINT`/`SIGTERM`/`SIGHUP` with a clean exit.
-- **Scroll direction.** `delta_y > 0` scrolls up, `delta_y < 0` scrolls
-  down; the user's "natural scrolling" preference does not apply to
-  synthesized wheel events. See the Scrolling guide above.
 - **Unicode typing** is delivered as Unicode keyboard events in chunks of
-  20 UTF-16 code units (never splitting a surrogate pair). Newlines in
-  typed text are delivered as-is; a few apps ignore them — send
-  `keyboard_press` with `return` if that happens.
-- **Secure input fields** (password prompts with `Secure Input` enabled)
-  may ignore synthetic keyboard events by design.
+  20 UTF-16 code units (never splitting a surrogate pair).
 - **No sandbox.** The executable is not sandboxed and, with the
   Accessibility grant described above, can type and click anywhere you can.
 
 ## Security
 
 - stdio only — no network listener, no shell execution, no arbitrary
-  event injection API: only the seven fixed tools above.
+  event injection API: only the nine fixed tools above.
 - All arguments are validated (bounds, button names, key names, text
   limits, Int32 scroll ranges); failures return descriptive tool errors
   the model can correct.
@@ -186,7 +259,7 @@ A grant made to that certificate+identifier then survives rebuilds
 
 ```
 Package.swift                    SwiftPM manifest (SDK pinned: 1.0.0 line)
-Sources/MacuseCore/              Key map, validation, CGEvent construction/posting
-Sources/macuse-mcp/main.swift    MCP server + the seven tools
+Sources/MacuseCore/              Key map, validation, CGEvent construction/posting, window discovery
+Sources/macuse-mcp/main.swift    MCP server + the nine tools
 Tests/macuse-mcp-tests/          Automated tests (plain executable)
 ```

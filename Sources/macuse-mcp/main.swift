@@ -1,8 +1,11 @@
-// macuse-mcp: a minimal native macOS mouse/keyboard MCP server.
+// macuse-mcp: a minimal native macOS mouse/keyboard/window MCP server.
 //
 // Speaks MCP over stdio. stdout carries only protocol traffic; diagnostics
 // go to stderr. Input is synthesized with CoreGraphics events, which
-// requires macOS Accessibility permission — see README.md.
+// requires macOS Accessibility permission; the window tools only read —
+// CGWindowList needs no permission, and Accessibility is consulted (without
+// prompting) for titles and minimized state when already trusted.
+// See README.md.
 
 import CoreGraphics
 import Foundation
@@ -10,7 +13,7 @@ import MCP
 
 import MacuseCore
 
-let serverVersion = "1.0.0"
+let serverVersion = "1.1.0"
 
 func log(_ message: String) {
     FileHandle.standardError.write(Data(("macuse-mcp: \(message)\n").utf8))
@@ -46,6 +49,33 @@ func boundsDescription() -> String {
     Validation.describe(Events.displayBounds())
 }
 
+/// Compact JSON for tool results that return structured values.
+func json<T: Encodable>(_ value: T) -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    guard let data = try? encoder.encode(value) else { return "[]" }
+    return String(decoding: data, as: UTF8.self)
+}
+
+/// Explains a failed `window_get` lookup by listing what is actually open.
+func noWindowMessage(appName: String, windowName: String?) async -> String {
+    let open = await Windows.list()
+    let names = Dictionary(grouping: open, by: \.appName)
+        .map { "\($0.key) (\($0.value.count) window\($0.value.count == 1 ? "" : "s"))" }
+        .sorted()
+        .joined(separator: ", ")
+    var message = "window_get: no window for app '\(appName)'"
+    if let windowName { message += " titled '\(windowName)'" }
+    message += names.isEmpty
+        ? "; no application windows are open."
+        : "; applications with windows: \(names)."
+    if windowName != nil {
+        message += " Window titles require Screen Recording or Accessibility "
+            + "permission; without either, only app_name can match."
+    }
+    return message
+}
+
 // MARK: - Tool argument types
 //
 // Decoded by the SDK; missing or mistyped arguments are reported back to
@@ -64,6 +94,22 @@ struct ScrollArgs: Decodable, Sendable {
 }
 struct KeyArgs: Decodable, Sendable { let key: String }
 struct TextArgs: Decodable, Sendable { let text: String }
+struct WindowListArgs: Decodable, Sendable {
+    let appName: String?
+    let includeMinimized: Bool?
+    enum CodingKeys: String, CodingKey {
+        case appName = "app_name"
+        case includeMinimized = "include_minimized"
+    }
+}
+struct WindowGetArgs: Decodable, Sendable {
+    let appName: String
+    let windowName: String?
+    enum CodingKeys: String, CodingKey {
+        case appName = "app_name"
+        case windowName = "window_name"
+    }
+}
 
 // MARK: - Tools
 
@@ -263,6 +309,71 @@ await server.addTool(
     case .failure(let message):
         return .error("keyboard_type: \(message)")
     }
+}
+
+await server.addTool(
+    Tool(
+        name: "window_list",
+        description: "List open windows, front to back. Each window carries "
+            + "window_id, app_name, bundle_id, pid, title, position (x, y) and "
+            + "size (width, height) in global coordinates (origin at the top-left "
+            + "of the main display, y increasing downward), and is_minimized. "
+            + "Fields the OS could not provide are null, never zero. Window "
+            + "titles need Screen Recording or Accessibility permission; "
+            + "listing itself needs no permission.",
+        inputSchema: [
+            "type": "object",
+            "properties": [
+                "app_name": [
+                    "type": "string",
+                    "description": "Filter by application name (case-insensitive; exact matches preferred)",
+                ],
+                "include_minimized": [
+                    "type": "boolean",
+                    "description": "Also include off-screen windows (minimized or on another Space); default false",
+                ],
+            ],
+        ]
+    ),
+    arguments: WindowListArgs.self
+) { args, _ in
+    // Read-only discovery: no Accessibility preflight, no prompt.
+    let windows = await Windows.list(
+        appName: args.appName, includeMinimized: args.includeMinimized ?? false)
+    return .text(json(windows))
+}
+
+await server.addTool(
+    Tool(
+        name: "window_get",
+        description: "Find windows of one application: app_name is required "
+            + "(case-insensitive, exact matches preferred); window_name "
+            + "optionally filters by window title (case-insensitive). Returns "
+            + "the same fields as window_list; multiple matches return "
+            + "multiple entries, no match is an error. Off-screen windows are "
+            + "considered too, so minimized windows are findable.",
+        inputSchema: [
+            "type": "object",
+            "properties": [
+                "app_name": [
+                    "type": "string",
+                    "description": "Application name, e.g. 'Safari'",
+                ],
+                "window_name": [
+                    "type": "string",
+                    "description": "Window title to match (case-insensitive)",
+                ],
+            ],
+            "required": ["app_name"],
+        ]
+    ),
+    arguments: WindowGetArgs.self
+) { args, _ in
+    let windows = await Windows.get(appName: args.appName, windowName: args.windowName)
+    if windows.isEmpty {
+        return .error(await noWindowMessage(appName: args.appName, windowName: args.windowName))
+    }
+    return .text(json(windows))
 }
 
 // MARK: - Run
