@@ -70,9 +70,10 @@ but touches nothing**:
 - **Never click page content** unless you intend to interact with it —
   a content click can follow a link, press a button, or move focus.
 - **Never screenshot the screen and click on what you saw.** The layout
-  can change between capture and click, and screen-capture permission
-  prompts may appear. If something is only knowable visually, ask the
-  user.
+  can change between capture and click, screen-capture permission
+  prompts may appear, and a screenshot is enormously more expensive
+  (tokens) than the equivalent text from `window_get` or `lsappinfo`.
+  If something is only knowable visually, ask the user.
 
 One click is enough — the window raises and its app activates.
 
@@ -115,6 +116,9 @@ One click is enough — the window raises and its app activates.
   ASN; `lsappinfo info -only name <ASN>` prints its display name. This
   is a plain CLI, not AppleScript, and needs no extra permission.
 - The cursor's own position: `mouse_position`.
+- **No screenshots at all** unless the user explicitly asks for one —
+  they are the most expensive way (in tokens) to learn anything these
+  tools report as text, and they go stale immediately.
 
 ## Anti-patterns
 
