@@ -132,49 +132,30 @@ A grant made to that certificate+identifier then survives rebuilds
 
 ## Scrolling guide
 
+- **Target first**: scrolling affects the window **under the cursor**, not
+  the frontmost app. `mouse_move` the cursor over the intended content
+  before scrolling. If a scroll "does nothing", the almost-always cause is
+  that the cursor was parked over the wrong window (e.g. a terminal that
+  sits in the middle of the screen). A screen quadrant away from
+  overlapping windows — e.g. `(width/4, height/4)` — is a safe default.
 - **Sign**: `delta_y < 0` scrolls **down** (content moves up, you move
-  toward the bottom of the page); `delta_y > 0` scrolls **up**.
-  Verified empirically on macOS 26 with natural scrolling enabled: the
+  toward the bottom of the page); `delta_y > 0` scrolls **up**. The
   user's *natural scrolling* preference does **not** invert synthesized
   wheel events — negative is always down.
 - **One screenful** ≈ the display height minus window chrome; on a
   900 pt display, `delta_y: -800` is a good one-screen figure.
-  `mouse_position` reports valid coordinate ranges, and mouse_scroll's
-  tool result includes the screen bounds.
+  `mouse_move`'s tool result includes the screen bounds, so a caller can
+  compute positions and magnitudes from it.
 - **Magnitude**: a single large delta arrives as one jump. Callers that
   want smooth scrolling should issue several smaller deltas in sequence
   (e.g. 40 × `-15`), which apps animate like a real wheel.
-- **Targeting**: scrolling affects the window **under the cursor**, not
-  the frontmost app — move the cursor over the intended content first.
 - **Sites that hijack wheel events** (Twitter/X, some SPAs with custom
   scroll containers) may swallow single large deltas; prefer smaller
   repeated deltas there.
 - `delta_x` (horizontal) uses the same convention, positive scrolling
   right. Horizontal behavior is less battle-tested than vertical.
 
-## Known issue (open)
-
-`mouse_scroll` events posted by the server did not visibly scroll in
-live tests on one machine (macOS 26.7.3, Intel), while *identically
-constructed* events from a standalone probe binary worked (both
-1-wheel and 2-wheel variants, verified by A/B: 6/6 jumps, `-400` each,
-pixel units, `combinedSessionState` source, posted to `cghidEventTap`).
-Clicks, key presses, Unicode typing and cursor warping from the same
-server all work.
-
-Already ruled out: cursor position, frontmost app, event construction,
-magnitude (±800 vs -400), sign, and wheel count — the A/B probe ran at
-the same screen position with the same frontmost app and scrolled.
-
-The remaining difference is the poster process itself. Decisive next
-experiment: pipe a `tools/call` for `mouse_scroll` directly into the
-server binary from a plain shell (the smoke-test harness pattern,
-`printf '…initialize…' | .build/release/comuse-mcp`) and watch the
-page. If that scrolls, the difference is how the MCP client launches
-the server (process environment/attribution); if not, it is inside the
-server's scroll path despite the identical construction.
-
-
+## Operational notes
 
 - **stdout is protocol-only.** All diagnostics go to stderr; typed text and
   key names are never logged.
