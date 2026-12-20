@@ -44,7 +44,12 @@ you can compute click points from them directly.
 - On-screen window: click target = `x + inset`, `y + inset` with your
   chosen insets.
 - `is_minimized: true` or an app with no on-screen window: clicking
-  cannot reach it; tell the user instead of guessing.
+  cannot reach it; tell the user instead of guessing. The same applies
+  to a window that lives on **another Space**: the discovery tools may
+  still report it with `is_minimized: false`, but a click can only act
+  on the current Space. If clicks on a reported window keep landing on
+  other windows (frontmost changes to something else), assume it is on
+  another Space and tell the user — don't keep probing.
 - If the running build exposes only the seven input tools (no
   `window_list`/`window_get`), do not guess coordinates — ask the user
   where the window is, or for permission to click a spot they name.
@@ -67,6 +72,15 @@ but touches nothing**:
 - **Empty content margins.** The corner of a page, well inside the
   window: keep **≥ 50 px from every window edge** to stay clear of
   rounded corners and resize zones, and ≥ 8 px from any visible icon.
+- **Hover-revealed chrome.** Verified case: iPhone Mirroring hides its
+  title bar and reveals it only while the mouse hovers over the window;
+  a click at chrome coordinates while the bar is hidden passes through
+  to whatever is underneath (often the desktop) and raises nothing. The
+  same pattern is likely in other chrome-hiding UIs (video players,
+  fullscreen apps), but is not confirmed there. So: hover first
+  (`mouse_move` over the window, then onto the bar area), then click.
+  If a click on reported window coordinates raises a different app or
+  Finder, suspect hidden chrome before suspecting bad bounds.
 - **Never click page content** unless you intend to interact with it —
   a content click can follow a link, press a button, or move focus.
 - **Never screenshot the screen and click on what you saw.** The layout
