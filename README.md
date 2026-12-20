@@ -160,12 +160,19 @@ constructed* events from a standalone probe binary worked (both
 1-wheel and 2-wheel variants, verified by A/B: 6/6 jumps, `-400` each,
 pixel units, `combinedSessionState` source, posted to `cghidEventTap`).
 Clicks, key presses, Unicode typing and cursor warping from the same
-server all work. Suspects not yet ruled out: the exact binary in use by
-the MCP client at test time, environmental differences in how the
-server process's events are attributed, or an interaction between the
-event source state and the client that launches the server. Data
-gathered so live is in the project git history; start from
-`makeScrollEvent` in `Sources/ComuseCore/Events.swift`.
+server all work.
+
+Already ruled out: cursor position, frontmost app, event construction,
+magnitude (±800 vs -400), sign, and wheel count — the A/B probe ran at
+the same screen position with the same frontmost app and scrolled.
+
+The remaining difference is the poster process itself. Decisive next
+experiment: pipe a `tools/call` for `mouse_scroll` directly into the
+server binary from a plain shell (the smoke-test harness pattern,
+`printf '…initialize…' | .build/release/comuse-mcp`) and watch the
+page. If that scrolls, the difference is how the MCP client launches
+the server (process environment/attribution); if not, it is inside the
+server's scroll path despite the identical construction.
 
 
 
